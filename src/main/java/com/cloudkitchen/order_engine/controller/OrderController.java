@@ -5,6 +5,7 @@ import com.cloudkitchen.order_engine.dto.CreateCustomOrderRequest;
 import com.cloudkitchen.order_engine.dto.CreateOrderRequest;
 import com.cloudkitchen.order_engine.dto.FavoriteRequest;
 import com.cloudkitchen.order_engine.dto.OrderDetailsResponse;
+import com.cloudkitchen.order_engine.dto.PageResponse;
 import com.cloudkitchen.order_engine.dto.RateOrderRequest;
 import com.cloudkitchen.order_engine.dto.OrderResponse;
 import com.cloudkitchen.order_engine.dto.PaymentCreateResponse;
@@ -14,6 +15,11 @@ import com.cloudkitchen.order_engine.order.OrderStatus;
 import com.cloudkitchen.order_engine.repository.CustomerRepository;
 import com.cloudkitchen.order_engine.service.OrderService;
 import com.cloudkitchen.order_engine.service.PaymentService;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.retry.RetryTemplate;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -28,13 +34,16 @@ public class OrderController {
     private final OrderService orderService;
     private final CustomerRepository customerRepository;
     private final PaymentService paymentService;
+    private final RetryTemplate stockRetryTemplate;
 
     public OrderController(OrderService orderService,
                            CustomerRepository customerRepository,
-                           PaymentService paymentService) {
+                           PaymentService paymentService,
+                           @Qualifier("stockRetryTemplate") RetryTemplate stockRetryTemplate) {
         this.orderService = orderService;
         this.customerRepository = customerRepository;
         this.paymentService = paymentService;
+        this.stockRetryTemplate = stockRetryTemplate;
     }
 
     // ===============================
@@ -49,7 +58,11 @@ public class OrderController {
 
         Long customerId = resolveCustomerId(authentication);
 
-        Order order = orderService.createOrder(customerId, request);
+        // Inventory rows carry a @Version. If another order changes the same stock
+        // between our read and our write, the transaction fails with an optimistic
+        // lock error; retry it in a fresh transaction (re-reading current stock)
+        // before giving up with a 409.
+        Order order = stockRetryTemplate.invoke(() -> orderService.createOrder(customerId, request));
 
         OrderResponse response = new OrderResponse(
                 order.getKitchenId(),
@@ -105,6 +118,17 @@ public class OrderController {
         return ResponseEntity.ok(orderService.getOrdersByCustomer(customerId));
     }
 
+    /** Paginated order history, newest first by default: ?page=0&size=20&sort=id,desc */
+    @GetMapping("/customer/page")
+    @PreAuthorize("hasRole('USER')")
+    public ResponseEntity<PageResponse<OrderDetailsResponse>> getOrdersByCustomerPaged(
+            @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable,
+            Authentication authentication
+    ) {
+        Long customerId = resolveCustomerId(authentication);
+        return ResponseEntity.ok(orderService.getOrdersByCustomer(customerId, pageable));
+    }
+
     // ===============================
     // GET KITCHEN ORDERS
     // ===============================
@@ -114,6 +138,18 @@ public class OrderController {
             @PathVariable Long kitchenId
     ) {
         return ResponseEntity.ok(orderService.getOrdersByKitchen(kitchenId));
+    }
+
+    /** Paginated kitchen queue; only the kitchen's owner can read it. */
+    @GetMapping("/kitchen/{kitchenId}/page")
+    @PreAuthorize("hasRole('KITCHEN')")
+    public ResponseEntity<PageResponse<OrderDetailsResponse>> getOrdersByKitchenPaged(
+            @PathVariable Long kitchenId,
+            @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable,
+            Authentication authentication
+    ) {
+        orderService.assertKitchenOwnedBy(kitchenId, authentication.getName());
+        return ResponseEntity.ok(orderService.getOrdersByKitchen(kitchenId, pageable));
     }
 
     // ===============================
@@ -139,7 +175,8 @@ public class OrderController {
             Authentication authentication
     ) {
         requireOwner(orderId, authentication);
-        orderService.cancelOrder(orderId);
+        // Cancelling restores stock, so it can race with new orders the same way.
+        stockRetryTemplate.invoke(() -> orderService.cancelOrder(orderId));
         return ResponseEntity.ok("Order cancelled successfully");
     }
 

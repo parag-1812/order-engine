@@ -158,6 +158,8 @@ http://localhost:8080
 | `GET`   | `/orders/{orderId}`                   | `USER`, `KITCHEN` | Get one order                       |
 | `GET`   | `/orders/customer`                    | `USER`            | Get all orders for current customer |
 | `GET`   | `/orders/kitchen/{kitchenId}`         | `KITCHEN`         | Get orders for one kitchen          |
+| `GET`   | `/orders/customer/page`               | `USER`            | Paginated order history (`?page=0&size=20&sort=id,desc`) |
+| `GET`   | `/orders/kitchen/{kitchenId}/page`    | `KITCHEN` (owner) | Paginated kitchen queue             |
 | `PATCH` | `/orders/{orderId}/status?status=...` | `KITCHEN`         | Advance order status                |
 | `PATCH` | `/orders/{orderId}/cancel`            | `USER`            | Cancel an order                     |
 
@@ -173,6 +175,7 @@ http://localhost:8080
 | `POST`   | `/admin/inventory`        | `ADMIN` | Create inventory row              |
 | `GET`    | `/admin/inventory`        | `ADMIN` | List inventory                    |
 | `GET`    | `/admin/orders`           | `ADMIN` | List all orders                   |
+| `GET`    | `/admin/orders/page`      | `ADMIN` | Paginated, sortable order list    |
 | `GET`    | `/admin/stats`            | `ADMIN` | Get total order count and revenue |
 
 ## Example Request and Response
@@ -264,6 +267,7 @@ These endpoints are intentionally public for developer usability:
 - `/swagger-ui/**`
 - `/v3/api-docs/**`
 - `/h2-console/**`
+- `/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness`, `/actuator/info`
 
 All business APIs still require authentication and appropriate roles.
 
@@ -304,10 +308,33 @@ Current behavior:
 
 - validation and request issues return `400`
 - invalid business-state transitions return `409`
+- optimistic-lock conflicts on inventory return `409` (after automatic retries, see below)
+- unknown URLs and unknown `?sort=` fields return `404` / `400`
 - forbidden access returns `403`
 - unexpected failures are logged on the server and return a generic `500` response without leaking internal exception details
 
 This keeps frontend error handling stable while avoiding raw stack traces in API responses.
+
+## Concurrency: Optimistic Locking With Retry
+
+Inventory rows carry a JPA `@Version` column. If two orders reserve the same stock at the same
+time, the second commit fails with an optimistic-lock error instead of silently overwriting the
+first (a lost update). `OrderController` wraps order creation and cancellation in a Spring
+`RetryTemplate` (`RetryConfig`): up to 3 retries with exponential backoff and jitter, each in a
+fresh transaction that re-reads current stock. Only lock conflicts are retried; business errors
+fail immediately. If every retry loses, the client gets `409`.
+
+## Pagination
+
+The `/page` endpoints take Spring Data `Pageable` parameters (`page`, `size`, `sort`), default to
+newest first, cap `size` at 100, and return a stable `PageResponse` JSON shape
+(`content`, `page`, `size`, `totalElements`, `totalPages`, `last`). The original list endpoints
+are kept for the existing frontend.
+
+## Health Checks
+
+Spring Boot Actuator exposes only `health` and `info`. Render uses `/actuator/health/readiness`
+as the service health check (`render.yaml`).
 
 ## Tech Stack
 
@@ -320,29 +347,28 @@ This keeps frontend error handling stable while avoiding raw stack traces in API
 - H2 console starter
 - JWT via `jjwt`
 - Springdoc OpenAPI / Swagger UI
+- Flyway (schema migrations)
+- Spring Boot Actuator
+- JUnit 5, Mockito, AssertJ, MockMvc
 - Maven
 
 ## Database Notes
 
-The current application properties are configured for PostgreSQL-style JPA settings:
+The schema is owned by **Flyway** migrations in `src/main/resources/db/migration`; Hibernate runs
+with `ddl-auto=validate` and refuses to start if the entities and the schema disagree.
 
-- username: `postgres`
-- password: `postgres`
-- dialect: `PostgreSQLDialect`
-- `ddl-auto=update`
+| Migration | What it does |
+| --- | --- |
+| `V1__baseline_schema.sql` | Full schema, generated from the entities |
+| `V2__add_query_indexes.sql` | Indexes for customer/kitchen order lookups, stock and sourcing |
+| `V3__inventory_version_not_null.sql` | Backfills and enforces the optimistic-lock `version` column |
 
-Current seed data in `data.sql` inserts:
+An existing database without Flyway history (created earlier by `ddl-auto=update`) is baselined at
+V1, so only V2 onward run against it.
 
-- ingredients
-- kitchens
-- inventory
-
-Seeded examples include:
-
-- `Paneer`
-- `Cheese`
-- one vegetarian kitchen
-- one all-food kitchen
+- **Default profile:** in-memory H2. Flyway also loads dev seed data from
+  `db/dev-data/R__dev_seed_data.sql` (ingredients `Paneer` and `Cheese`, five kitchens, inventory).
+- **`postgres` profile:** real PostgreSQL. Only `db/migration` runs; seed data never touches it.
 
 ## Local Setup
 
@@ -410,13 +436,10 @@ VITE_AUTH_BASE_URL=http://localhost:8081
 A strong README should also be honest about what can be improved next:
 
 - Add a dedicated auth service or token issuance flow for easier Swagger testing
-- Add ownership checks so users can only read or cancel their own orders
-- Add optimistic or pessimistic locking for high-concurrency inventory contention
-- Add pagination for admin listing endpoints
-- Add integration tests for transactional edge cases
-- Add Docker support for one-command local startup
-- Add environment-specific config profiles
-- Add audit logging and metrics
+- Add ownership checks to the legacy `/orders/kitchen/{kitchenId}` list endpoint (the `/page` version has one)
+- Add Testcontainers tests against real PostgreSQL
+- Add audit logging and metrics (Micrometer)
+- Add Redis caching for the ingredient catalog
 - Add API examples for every role in Swagger
 
 ## Suggested Project Structure
@@ -438,7 +461,10 @@ backend/order-engine
 |   `-- service
 |-- src/main/resources
 |   |-- application.properties
-|   `-- data.sql
+|   |-- application-postgres.properties
+|   `-- db
+|       |-- migration      (Flyway: V1, V2, V3)
+|       `-- dev-data       (H2 seed, default profile only)
 |-- pom.xml
 `-- README.md
 ```

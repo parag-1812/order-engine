@@ -41,6 +41,7 @@ services:
     plan: free
     repo: https://github.com/parag-1812/order-engine
     branch: main
+    healthCheckPath: /actuator/health/readiness
     envVars:
       - key: SPRING_PROFILES_ACTIVE
         value: postgres

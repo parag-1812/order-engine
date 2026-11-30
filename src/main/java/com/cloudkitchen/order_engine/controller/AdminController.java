@@ -6,6 +6,7 @@ import com.cloudkitchen.order_engine.dto.AdminCustomerRow;
 import com.cloudkitchen.order_engine.dto.AdminKitchenRow;
 import com.cloudkitchen.order_engine.dto.AdminSupplierRow;
 import com.cloudkitchen.order_engine.dto.OrderDetailsResponse;
+import com.cloudkitchen.order_engine.dto.PageResponse;
 import com.cloudkitchen.order_engine.ingredient.IngredientEntity;
 import com.cloudkitchen.order_engine.inventory.InventoryEntity;
 import com.cloudkitchen.order_engine.kitchen.KitchenEntity;
@@ -18,6 +19,9 @@ import com.cloudkitchen.order_engine.repository.OrderRepository;
 import com.cloudkitchen.order_engine.repository.SupplierRepository;
 import com.cloudkitchen.order_engine.service.OrderService;
 import com.cloudkitchen.order_engine.supplier.SupplierService;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -156,6 +160,13 @@ public class AdminController {
     @GetMapping("/orders")
     public List<OrderDetailsResponse> getAllOrders() {
         return orderService.getAllOrders();
+    }
+
+    /** Paginated, sortable order list: ?page=0&size=20&sort=totalPrice,desc */
+    @GetMapping("/orders/page")
+    public PageResponse<OrderDetailsResponse> getAllOrdersPaged(
+            @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
+        return orderService.getAllOrders(pageable);
     }
 
     @GetMapping("/stats")

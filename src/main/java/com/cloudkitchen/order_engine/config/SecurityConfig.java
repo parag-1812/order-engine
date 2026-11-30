@@ -46,6 +46,9 @@ public class SecurityConfig {
                                 "/v3/api-docs/**"
                         ).permitAll()
                         .requestMatchers("/h2-console/**").permitAll()
+                        // Liveness/readiness for Render and uptime checks. Only
+                        // health and info are exposed (see application.properties).
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(

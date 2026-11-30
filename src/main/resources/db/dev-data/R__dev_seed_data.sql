@@ -1,3 +1,7 @@
+-- Dev-only seed data (H2). Loaded by Flyway only in the default profile:
+-- the postgres profile sets spring.flyway.locations=classpath:db/migration.
+-- Repeatable (R__) so it runs after all versioned migrations.
+
 INSERT INTO ingredients (id, name, price, prep_time_in_minutes, vegetarian)
 VALUES
 (1, 'Paneer', 100, 5, true),

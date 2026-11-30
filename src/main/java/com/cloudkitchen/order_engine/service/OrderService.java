@@ -11,6 +11,7 @@ import com.cloudkitchen.order_engine.repository.IngredientRepository;
 import com.cloudkitchen.order_engine.repository.InventoryRepository;
 import com.cloudkitchen.order_engine.repository.KitchenRepository;
 import com.cloudkitchen.order_engine.repository.OrderRepository;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -232,6 +233,16 @@ public class OrderService {
         }
     }
 
+    /** Throws 403 unless the kitchen is owned by this user. */
+    @Transactional(readOnly = true)
+    public void assertKitchenOwnedBy(Long kitchenId, String username) {
+        KitchenEntity kitchen = kitchenRepository.findById(kitchenId)
+                .orElseThrow(() -> new IllegalArgumentException("Kitchen not found"));
+        if (kitchen.getOwnerUsername() == null || !kitchen.getOwnerUsername().equals(username)) {
+            throw new AccessDeniedException("You can only access your own kitchen's orders");
+        }
+    }
+
     @Transactional(readOnly = true)
     public OrderDetailsResponse getOrderById(Long orderId) {
         OrderEntity orderEntity = orderRepository.findById(orderId)
@@ -251,6 +262,26 @@ public class OrderService {
         return orderRepository.findByKitchenId(kitchenId).stream()
                 .map(this::mapToDetailsResponse)
                 .toList();
+    }
+
+    // ---- Paginated reads (the list versions above stay for the existing frontend) ----
+
+    @Transactional(readOnly = true)
+    public PageResponse<OrderDetailsResponse> getOrdersByCustomer(Long customerId, Pageable pageable) {
+        return PageResponse.from(orderRepository.findByCustomerId(customerId, pageable)
+                .map(this::mapToDetailsResponse));
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<OrderDetailsResponse> getOrdersByKitchen(Long kitchenId, Pageable pageable) {
+        return PageResponse.from(orderRepository.findByKitchenId(kitchenId, pageable)
+                .map(this::mapToDetailsResponse));
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<OrderDetailsResponse> getAllOrders(Pageable pageable) {
+        return PageResponse.from(orderRepository.findAll(pageable)
+                .map(this::mapToDetailsResponse));
     }
 
     @Transactional
