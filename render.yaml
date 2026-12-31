@@ -14,6 +14,9 @@ services:
     repo: https://github.com/parag-1812/multi-role-auth-service
     branch: main
     envVars:
+      # Public customer and kitchen demo logins (never admin).
+      - key: DEMO_ACCOUNTS_ENABLED
+        value: "true"
       - key: SPRING_PROFILES_ACTIVE
         value: postgres
       - key: DB_NAME
@@ -43,6 +46,9 @@ services:
     branch: main
     healthCheckPath: /actuator/health/readiness
     envVars:
+      # Public customer and kitchen demo logins (never admin).
+      - key: DEMO_ACCOUNTS_ENABLED
+        value: "true"
       - key: SPRING_PROFILES_ACTIVE
         value: postgres
       - key: DB_NAME
