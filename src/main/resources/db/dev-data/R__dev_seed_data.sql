@@ -22,3 +22,10 @@ VALUES
 (2, 1, 2, 50),
 (3, 2, 1, 100),
 (4, 2, 2, 100);
+
+-- The login page's demo "kitchen" account runs this kitchen.
+UPDATE kitchens SET owner_username = 'kitchen' WHERE id = 1;
+
+-- The kitchens above set their own ids, so move the counter past them. Otherwise
+-- the first five kitchens registered in the app collide with these.
+ALTER TABLE kitchens ALTER COLUMN id RESTART WITH 6;
